@@ -1,0 +1,14 @@
+[project]
+name = "modelio-cli"
+version = "0.1.0"
+
+[dependencies.go]
+"github.com/m13silva/lisutils" = "v0.1.0"
+"github.com/ivov/lisette/prelude" = { version = "v0.12.0", via = ["github.com/m13silva/lisutils"] }
+"github.com/google/uuid" = "v1.6.0"
+"github.com/spf13/cobra" = "v1.10.2"
+"github.com/cpuguy83/go-md2man/v2" = { version = "v2.0.6", via = ["github.com/spf13/cobra"] }
+"github.com/inconshreveable/mousetrap" = { version = "v1.1.0", via = ["github.com/spf13/cobra"] }
+"github.com/russross/blackfriday/v2" = { version = "v2.1.0", via = ["github.com/cpuguy83/go-md2man/v2"] }
+"github.com/spf13/pflag" = { version = "v1.0.9", via = ["github.com/spf13/cobra"] }
+"go.yaml.in/yaml/v3" = { version = "v3.0.4", via = ["github.com/spf13/cobra"] }

@@ -1,0 +1,154 @@
+import "go:fmt"
+import "go:github.com/spf13/cobra"
+import "go:os"
+
+import "model"
+
+fn package_cmd(proyect: Ref<model.Proyect>) -> Ref<cobra.Command> {
+  let mut list = false
+  let mut cmd = cobra.Command {
+    Use: "package",
+    Short: "crear package",
+    Args: Some(cobra.MaximumNArgs(1)),
+    RunE: Some(|_: Ref<cobra.Command>, _: Slice<string>| -> Result<(), error> {
+      if list { fmt.Println(proyect.print_tree()) }
+      Ok(())
+    }),
+    ..,
+  }
+  cmd.Flags().BoolVar(&list, "list", false, "Lista los paquetes")
+
+  &cmd
+}
+
+fn sync_cmd(proyect: Ref<model.Proyect>) -> Ref<cobra.Command> {
+  let mut cmd = cobra.Command {
+    Use: "sync",
+    Short: "sincronizar el proyecto con modelio",
+    RunE: Some(|_: Ref<cobra.Command>, _: Slice<string>| -> Result<(), error> {
+      proyect.sync()
+      Ok(())
+    }),
+    ..,
+  }
+  &cmd
+}
+
+fn actor_cmd(proyect: Ref<model.Proyect>) -> Ref<cobra.Command> {
+  let mut list = false
+  let mut cmd = cobra.Command {
+    Use: "actor",
+    Short: "crear actor",
+    Args: Some(cobra.MaximumNArgs(1)),
+    RunE: Some(|_: Ref<cobra.Command>, _: Slice<string>| -> Result<(), error> {
+      if list {
+        for ac in proyect.get_actors() {
+          fmt.Println(f"{ac.data.pid.name}:{ac.data.id.name}")
+        }
+      }
+      Ok(())
+    }),
+    ..,
+  }
+  cmd.Flags().BoolVar(&list, "list", false, "Lista los paquetes")
+  cmd.AddCommand(actor_new_cmd(proyect))
+  &cmd
+}
+
+fn actor_new_cmd(proyect: Ref<model.Proyect>) -> Ref<cobra.Command> {
+  let mut tag = ""
+  let mut id = ""
+  let mut prefix = ""
+  let mut tagprefix = ""
+  let mut cmd = cobra.Command {
+    Use: "new",
+    Short: "crear actor",
+    RunE: Some(
+      |_: Ref<cobra.Command>, args: Slice<string>| -> Result<(), error> {
+        if !tagprefix.is_empty() {
+          tag = tagprefix
+          prefix = tagprefix
+        }
+
+        if !tag.is_empty() {
+          if let Some(uid) = proyect.get_folder_tag(tag) {
+            let mut num = proyect.get_last_number(
+              proyect.get_actors(),
+              prefix,
+              uid,
+            )
+            for arg in args {
+              let name = if !prefix.is_empty() {
+                num += 1
+                f"{prefix}{fmt.Sprintf("%02x", num)} - {arg}"
+              } else {
+                arg
+              }
+              proyect.create_actor(name, uid)
+            }
+          }
+        } else if !id.is_empty() {
+          if let Some(pkg) = proyect.get_package_by_short(id) {
+            let uid = pkg.data.id.uid
+            let mut num = proyect.get_last_number(
+              proyect.get_actors(),
+              prefix,
+              uid,
+            )
+            for arg in args {
+              let name = if !prefix.is_empty() {
+                num += 1
+                f"{prefix}{fmt.Sprintf("%02x", num)} - {arg}"
+              } else {
+                arg
+              }
+              proyect.create_actor(name, uid)
+            }
+          }
+        }
+        Ok(())
+      },
+    ),
+    ..,
+  }
+  cmd.Flags().StringVar(&tag, "tag", "", "tag del folder")
+  cmd.Flags().StringVar(&id, "id", "", "id de un paquete")
+  cmd.Flags().StringVar(&prefix, "prefix", "", "prefix del actor")
+  cmd.Flags().StringVar(&tagprefix, "tag-prefix", "", "prefix del actor")
+  &cmd
+}
+
+fn root_command(proyect: Ref<model.Proyect>) -> mut cobra.Command {
+  let mut root = cobra.Command { Use: "modelio", .. }
+  root.AddCommand(package_cmd(proyect), actor_cmd(proyect), sync_cmd(proyect))
+  root
+}
+
+fn main() {
+  let proyect = model.Proyect.new("C:\\Users\\Marco\\modelio\\workspace\\test")
+  let mut root = root_command(&proyect)
+  if root.Execute().is_err() { os.Exit(1) }
+  // let packages = proyect.get_packages()
+  // let actors = proyect.get_actors()
+  // let usecase = proyect.get_usecase()
+
+  // fmt.Println(proyect.get_folder_actors().unwrap_or("?"))
+
+  // for pkg in packages {
+  //   //if pkg.data.id.uid != "8940eb8f-cab9-4461-b2b8-050f358f49a3" { continue }
+  //   fmt.Println("id:", pkg.data.id)
+  //   fmt.Println("pid:", pkg.data.pid)
+  //   //fmt.Println("dependences:", pkg.data.dependencies)
+  // }
+  // fmt.Println("actors")
+  // for act in actors {
+  //   fmt.Println("id:", act.data.id)
+  //   fmt.Println("pid:", act.data.pid)
+  // }
+
+  // fmt.Println("use case")
+  // for uc in usecase {
+  //   fmt.Println("id:", uc.data.id)
+  //   fmt.Println("pid:", uc.data.pid)
+  // }
+}

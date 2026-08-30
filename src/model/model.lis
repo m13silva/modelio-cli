@@ -1,0 +1,329 @@
+import "go:crypto/sha256"
+import "go:encoding/base64"
+import "go:encoding/xml"
+import "go:fmt"
+import "go:github.com/google/uuid"
+import "go:os"
+import "go:path/filepath"
+import "go:sort"
+import "go:strconv"
+import "go:strings"
+import utils "go:github.com/m13silva/lisutils/strings"
+
+#[xml]
+pub struct COMP {
+  //pub xml_name: xml.Name,
+  #[xml("relation,attr")]
+  pub relation: string,
+  #[xml("COMPID")]
+  pub compid: mut Slice<ID>,
+}
+
+#[xml]
+pub struct DEPENDENCIES {
+  //pub xml_name: xml.Name,
+  #[xml("COMP")]
+  pub data: mut Slice<COMP>,
+}
+
+#[xml]
+pub struct ATT {
+  //pub xml_name: xml.Name,
+  #[xml("name,attr")]
+  pub name: string,
+  #[xml(",chardata")]
+  pub data: string,
+}
+
+#[xml]
+pub struct ATTRIBUTES {
+  //pub xml_name: xml.Name,
+  #[xml("ATT")]
+  pub data: Slice<ATT>,
+}
+
+#[xml]
+pub struct ID {
+  //pub xml_name: xml.Name,
+  #[xml("name,attr")]
+  pub name: string,
+  #[xml("mc,attr")]
+  pub mc: string,
+  #[xml("uid,attr")]
+  pub uid: string,
+}
+
+#[xml]
+pub struct Object {
+  //pub xml_name: xml.Name,
+  #[xml("ID")]
+  pub id: ID,
+  #[xml("PID")]
+  pub pid: ID,
+  #[xml("ATTRIBUTES")]
+  pub attributes: ATTRIBUTES,
+  #[xml("DEPENDENCIES")]
+  pub dependencies: DEPENDENCIES,
+}
+
+#[xml]
+pub struct Ext {
+  //pub xml_name: xml.Name,
+  #[xml("object,attr")]
+  pub object: string,
+  #[xml("version,attr")]
+  pub version: string,
+  #[xml("OBJECT")]
+  pub data: Object,
+}
+
+pub type Package = Ext
+
+pub type Actor = Ext
+
+pub struct Proyect {
+  pub path: string,
+  pub name: string,
+}
+
+pub enum Type {
+  Package,
+  Actor,
+  UseCase,
+}
+
+impl Proyect {
+  pub fn new(path: string) -> Proyect {
+    let name = utils.AfterLast(path, "\\")
+    Proyect { path, name }
+  }
+
+  pub fn path_model(self: Ref<Proyect>) -> string {
+    self.path + "\\" + f"data\\fragments\\{self.name}\\model"
+  }
+
+  pub fn path_package(self: Ref<Proyect>) -> string {
+    self.path_model() + "\\Standard.Package"
+  }
+
+  pub fn path_actor(self: Ref<Proyect>) -> string {
+    self.path_model() + "\\Standard.Actor"
+  }
+
+  pub fn path_runtime(self: Ref<Proyect>) -> string {
+    self.path + "\\.runtime"
+  }
+
+  pub fn path_usecase(self: Ref<Proyect>) -> string {
+    self.path_model() + "\\Standard.UseCase"
+  }
+
+  fn type_to_str(self: Ref<Proyect>, t: Type) -> string {
+    match t {
+      Type.Package => self.path_package(),
+      Type.Actor => self.path_actor(),
+      Type.UseCase => self.path_usecase(),
+    }
+  }
+
+  pub fn sync(self: Ref<Proyect>) {
+    match os.RemoveAll(self.path_runtime()) {
+      Ok(()) => fmt.Println("Proyecto sincronizado"),
+      Err(_) => fmt.Println(
+        "Proyecto no sincronizado , cerrar el proyecto para poder sincronizar",
+      ),
+    }
+  }
+
+  fn get_ext(self: Ref<Proyect>, t: Type) -> Slice<Ext> {
+    let mut ext_files = Slice.new<string>()
+    let mut exts = Slice.new<Ext>()
+    let _ = filepath.WalkDir(self.type_to_str(t), |_path, d, err| {
+      if !d.IsDir() && filepath.Ext(_path) == ".exml" {
+        ext_files = ext_files.append(_path)
+        return Ok(())
+      }
+
+      return Err(err)
+    })
+    for ext_path in ext_files {
+      if let Ok(lines) = os.ReadFile(ext_path) {
+        let mut ext = Ext { .. }
+        if let Ok(()) = xml.Unmarshal(lines, &ext) { exts = exts.append(ext) }
+      }
+    }
+
+    exts
+  }
+
+  pub fn get_packages(self: Ref<Proyect>) -> Slice<Package> {
+    self.get_ext(Type.Package)
+  }
+
+  pub fn get_actors(self: Ref<Proyect>) -> Slice<Package> {
+    self.get_ext(Type.Actor)
+  }
+
+  pub fn get_usecase(self: Ref<Proyect>) -> Slice<Package> {
+    self.get_ext(Type.UseCase)
+  }
+
+  pub fn get_folder_actors(self: Ref<Proyect>) -> Option<string> {
+    let packages = self.get_packages()
+    let uid = packages.find(|pkg| pkg.data.id.name.ends_with("(AN)"))
+    if let Some(uid_op) = uid { return Some(uid_op.data.id.uid) }
+    None
+  }
+
+  pub fn get_last_number(
+    self: Ref<Proyect>,
+    paquetes: Slice<Package>,
+    prefix: string,
+    uid: string,
+  ) -> int {
+    if !prefix.is_empty() {
+      let mut paq = paquetes.filter(
+        |pkg| pkg.data.id.name.starts_with(prefix) && pkg.data.pid.uid == uid,
+      )
+      sort.Slice(paq, |a, b| {
+        paq[a].data.id.name < paq[b].data.id.name
+      })
+
+      if paq.is_empty() { return 1 }
+
+      let last = paq[paq.length() - 1]
+
+      if last.data.id.name.contains("-") && last.data.pid.uid == uid {
+        let pre = last.data.id.name
+          |> utils.Before("-")
+          |> strings.TrimSpace
+          |> strings.CutPrefix(prefix)
+
+        if let Some(_cut) = pre {
+          if let Ok(num) = strconv.Atoi(_cut) { return num }
+        }
+      }
+    }
+    -1
+  }
+
+  pub fn get_folder_tag(self: Ref<Proyect>, tag: string) -> Option<string> {
+    let packages = self.get_packages()
+    let uid = packages.find(|pkg| pkg.data.id.name.ends_with(f"({tag})"))
+    if let Some(uid_op) = uid { return Some(uid_op.data.id.uid) }
+    None
+  }
+
+  pub fn save_package(self: Ref<Proyect>, pkg: Package) -> Result<(), error> {
+    let xml_data = xml.MarshalIndent(pkg, "", "  ")?
+    let xml_header = xml.Header.bytes()
+    let mut _xmlData = Slice.new<byte>()
+    _xmlData = _xmlData.append(xml_header...)
+    _xmlData = _xmlData.append(xml_data...)
+    let path = self.path_package() + f"\\{pkg.data.id.uid}.exml"
+    os.WriteFile(path, _xmlData, 0o644)?
+    Ok(())
+  }
+
+  pub fn save_actor(self: Ref<Proyect>, actor: Actor) -> Result<(), error> {
+    let xml_data = xml.MarshalIndent(actor, "", "  ")?
+    let xml_header = xml.Header.bytes()
+    let mut _xmlData = Slice.new<byte>()
+    _xmlData = _xmlData.append(xml_header...)
+    _xmlData = _xmlData.append(xml_data...)
+    let path = self.path_actor() + f"\\{actor.data.id.uid}.exml"
+    os.WriteFile(path, _xmlData, 0o644)?
+    Ok(())
+  }
+
+  pub fn create_actor(self: Ref<Proyect>, name: string, uid: string) {
+    let packages = self.get_packages()
+    let pkg = packages.find(|pkg| pkg.data.id.uid == uid)
+    if let Some(pkg_op) = pkg {
+      let mut actor = Actor { .. }
+      let uid = uuid.New().String()
+
+      actor.object = name
+      actor.version = "4"
+      actor.data.id.name = name
+      actor.data.id.mc = "Standard.Actor"
+      actor.data.id.uid = uid
+      actor.data.pid = pkg_op.data.id
+
+      actor.data.attributes.data = [
+        ATT { name: "IsElementary", data: "false" },
+        ATT { name: "IsAbstract", data: "false" },
+        ATT { name: "IsLeaf", data: "false" },
+        ATT { name: "IsRoot", data: "false" },
+        ATT { name: "Visibility", data: "Public" },
+        ATT { name: "Name", data: name },
+        ATT { name: "status", data: "1970354901745664" },
+      ]
+
+      let mut pkg_update = pkg_op
+      if !pkg_update.data.dependencies.data.is_empty() {
+        for (idx, comp) in pkg_update.data.dependencies.data.enumerate() {
+          if comp.relation == "OwnedElement" {
+            let mut copy = comp.compid.clone()
+            copy = copy.append(actor.data.id)
+            let mut copydata = pkg_update.data.dependencies.data.clone()
+            copydata[idx].compid = copy
+
+            pkg_update.data.dependencies.data = copydata
+            break
+          }
+        }
+      }
+
+      let _ = self.save_actor(actor)
+      let _ = self.save_package(pkg_update)
+    }
+  }
+
+  pub fn get_package_by_short(self: Ref<Proyect>, short: string) -> Option<Ext> {
+    let exts = self.get_packages()
+    for e in exts {
+      let hash_arr = sha256.Sum256(e.data.id.uid.bytes())
+      let hash_slice: Slice<byte> = hash_arr.to_slice()
+      let candidate = base64.RawURLEncoding
+        .EncodeToString(hash_slice)
+        .substring(..11)
+      if candidate == short { return Some(e) }
+    }
+    None
+  }
+
+  pub fn print_tree(self: Ref<Proyect>) {
+    let exts = self.get_packages()
+    let mut root = ""
+    for e in exts {
+      let mut has_parent = false
+      for o in exts {
+        if o.data.id.uid == e.data.pid.uid { has_parent = true }
+      }
+      if !has_parent { root = e.data.id.uid }
+    }
+
+    let mut stack = [(root, 0)]
+    while stack.length() > 0 {
+      let (parent_uuid, depth) = stack[stack.length() - 1]
+      stack = stack[..stack.length() - 1]
+      for e in exts {
+        if e.data.pid.uid == parent_uuid || e.data.id.uid == root {
+          if e.data.id.uid == root && depth != 0 { continue }
+          let hash = sha256.Sum256(e.data.id.uid.bytes())
+          let hash_slice = hash.to_slice()
+          let short = base64.RawURLEncoding
+            .EncodeToString(hash_slice)
+            .substring(..11)
+          fmt.Println(
+            f"{strings.Repeat("  ", depth)}- {e.data.id.name} [{short}]",
+          )
+          if e.data.id.uid != root {
+            stack = stack.append((e.data.id.uid, depth + 1))
+          }
+        }
+      }
+    }
+  }
+}
